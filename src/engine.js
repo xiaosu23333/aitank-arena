@@ -352,6 +352,13 @@ const ArenaEngine = (() => {
       start();
     }
 
+    function remakeRound() {
+      if (phase === "match") return;
+      const running = phase !== "ready";
+      prepare();
+      if (running) start();
+    }
+
     function tankView(tank, next) {
       const cooldown = Math.max(0, tank.cooldown - (next ? DT : 0));
       return {
@@ -478,7 +485,7 @@ const ArenaEngine = (() => {
 
     prepare();
     return {
-      tanks, history, stateFor, nameOf, rankings, start, nextRound, skip, step,
+      tanks, history, stateFor, nameOf, rankings, start, nextRound, remakeRound, skip, step,
       get field() { return field; },
       get bullets() { return bullets; },
       get phase() { return phase; },
