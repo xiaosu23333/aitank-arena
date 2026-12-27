@@ -1,0 +1,14 @@
+node_modules/
+coverage/
+dist/
+test-results/
+playwright-report/
+*.log
+*.tmp
+.env
+.env.*
+*.zip
+*.mp4
+*.webm
+Thumbs.db
+.DS_Store
