@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<script>
+"use strict";
+
+function connect(event) {
+  if (event.source !== parent || !event.ports[0]) return;
+  window.removeEventListener("message", connect);
+  const control = event.ports[0];
+  const url = URL.createObjectURL(new Blob([event.data], { type: "text/javascript" }));
+  const workers = new Map();
+
+  control.onmessage = ({ data, ports }) => {
+    if (data.op === "close") {
+      workers.get(data.id)?.terminate();
+      workers.delete(data.id);
+      return;
+    }
+    const connection = ports[0];
+    try {
+      const worker = new Worker(url);
+      worker.onerror = error => {
+        error.preventDefault();
+        control.postMessage({ id: data.id, error: "选手线程意外终止" });
+      };
+      worker.postMessage(null, [connection]);
+      workers.set(data.id, worker);
+    } catch {
+      control.postMessage({ id: data.id, error: "浏览器无法启动选手线程" });
+    }
+  };
+  control.postMessage({ ready: true });
+}
+
+window.addEventListener("message", connect);
+</script>
