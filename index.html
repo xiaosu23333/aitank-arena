@@ -1,124 +1,141 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="粘贴或导入 JavaScript 坦克 AI，在随机迷宫进行双人对决或最多六人的混战。">
-  <meta name="theme-color" content="#10171b">
-  <title>AITank Arena · AI 坦克赛场</title>
-  <link rel="stylesheet" href="src/arena.css">
-  <script src="src/engine.js" defer></script>
-  <script src="src/browser-bots.js" defer></script>
-  <script src="src/view.js" defer></script>
-  <script src="arena.js" defer></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AITank · 经典《坦克动荡》多人 AI 对战赛场</title>
+<link rel="stylesheet" href="src/arena.css">
 </head>
 <body>
-  <div class="shell">
-    <header class="site-head">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true"><i></i></span>
-        <div><h1>AITank Arena</h1><p>AI 坦克赛场</p></div>
-      </div>
-      <a class="help-link" href="AI接口说明.md" target="_blank" rel="noopener">AI 接口说明 <span aria-hidden="true">↗</span></a>
-    </header>
 
-    <main>
-      <noscript><p class="message error">请启用 JavaScript 后打开赛场。</p></noscript>
-      <p id="fatal" class="message error" role="alert" hidden></p>
-      <section class="roster" aria-label="选手与比分">
-        <div class="section-head">
-          <h2>参赛选手</h2>
-          <button id="configBtn" type="button" disabled>配置选手</button>
-        </div>
-        <div id="scoreboard" class="scoreboard"></div>
-      </section>
-
-      <section class="battle" aria-labelledby="battleTitle">
-        <header class="battle-head">
-          <div><h2 id="battleTitle">对战地图</h2><p id="matchRules">正在加载赛场…</p></div>
-          <div class="battle-meta">
-            <span id="roundClock" class="clock">00:00</span>
-            <span id="roundMeta" class="status" role="status">正在加载</span>
-          </div>
-        </header>
-        <div id="stage" class="stage">
-          <canvas id="cv" aria-label="坦克对战地图"></canvas>
-          <div id="stageOverlay" class="overlay" hidden></div>
-        </div>
-        <div class="controls">
-          <div class="control-group">
-            <button id="mainActionBtn" class="primary" type="button" disabled>开始对战</button>
-            <button id="skipBtn" type="button" disabled>换地图</button>
-            <button id="restartBtn" type="button" disabled>重开</button>
-          </div>
-          <div class="control-group options">
-            <label for="speed">倍速</label>
-            <select id="speed" aria-label="对战倍速">
-              <option value="1">1×</option><option value="2">2×</option>
-              <option value="4">4×</option><option value="8">8×</option>
-            </select>
-            <button id="debugBtn" type="button" aria-controls="debugDrawer" aria-expanded="false">战绩与调试</button>
-            <button id="pureBtn" type="button" aria-pressed="false">纯净模式</button>
-          </div>
-        </div>
-      </section>
-      <section id="debugDrawer" class="debug" aria-label="战绩与调试" hidden>
-        <div><h2>选手运行状态</h2><div id="dbgPlayers"></div></div>
-        <div><h2>本场战绩</h2><ol id="history"></ol></div>
-      </section>
-    </main>
-    <footer class="site-foot">
-      <span>空格 开始 / 暂停 <span aria-hidden="true">·</span> R 重开 <span aria-hidden="true">·</span> H 纯净模式</span>
-    </footer>
+<header class="top">
+  <div id="scoreboard"></div>
+  <div class="top-meta">
+    <span id="roundMeta" aria-live="polite">加载中…</span>
+    <span id="notice" hidden></span>
   </div>
-  <button id="pureExit" type="button" hidden>退出纯净模式 <kbd>Esc</kbd></button>
+</header>
 
-  <dialog id="configDialog" aria-labelledby="cfgTitle">
-    <form id="configForm">
-      <header class="dialog-head">
-        <div><h2 id="cfgTitle">对战配置</h2><p>选择内置 AI，或为每个选手粘贴、导入自己的脚本。</p></div>
-        <button id="cfgClose" type="button" aria-label="关闭对战配置">×</button>
-      </header>
-      <div class="dialog-body">
-        <fieldset id="cfgRules">
-          <legend>比赛规则</legend>
-          <div class="rule-grid">
-            <label>人数
-              <select id="cfgCount">
-                <option>2</option><option>3</option><option>4</option><option>5</option><option>6</option>
-              </select>
-            </label>
-            <label>赛制
-              <select id="cfgBestOf">
-                <option value="1">单局</option><option value="3">BO3</option><option value="5">BO5</option>
-                <option value="7">BO7</option><option value="10">BO10</option><option value="20">BO20</option>
-                <option value="0">无限</option>
-              </select>
-            </label>
-            <label>迷宫<select id="cfgMazeSize"></select></label>
-            <label>单局时限
-              <select id="cfgTimeLimit">
-                <option value="60">60 秒</option><option value="90">90 秒</option>
-                <option value="120">120 秒</option><option value="180">180 秒</option>
-                <option value="0">不限</option>
-              </select>
-            </label>
-          </div>
-          <label class="checkbox"><input id="cfgSymmetric" type="checkbox">使用中心对称地图</label>
-        </fieldset>
-        <fieldset id="cfgSlots">
-          <legend>选手脚本</legend>
-          <p class="field-note">自定义脚本仅保存在当前页面。请先保留代码，再刷新或关闭页面。</p>
-          <div id="cfgPlayerList"></div>
-        </fieldset>
+<main id="stage">
+  <canvas id="cv" aria-label="坦克对战地图"></canvas>
+  <p id="fatal" role="alert" hidden></p>
+  <div id="stageOverlay" hidden></div>
+</main>
+
+<div id="pureCorner">
+  <span id="pureScore"></span>
+  <button id="pureExit" title="按 H 或 Esc 退出纯净模式">退出 (H)</button>
+</div>
+
+<section id="debugDrawer" hidden>
+  <div id="dbgPlayers"></div>
+  <div class="dbg-hist"><b>战绩</b><ul id="history"></ul></div>
+</section>
+
+<footer class="controls">
+  <div class="grp">
+    <button id="configBtn" disabled title="配置人数、坦克名称、颜色与上传 AI 脚本">配置</button>
+    <button id="mainActionBtn" disabled class="btn-primary" title="开始对战 / 暂停继续 (空格)">开始对战</button>
+    <button id="skipBtn" disabled title="跳过本局或换一张迷宫">跳过</button>
+    <button id="restartBtn" disabled title="重新加载脚本并重置比分 (R)">重开</button>
+  </div>
+  <span class="sep-v"></span>
+  <div class="grp"><span>局数</span>
+    <select id="bestOf">
+      <option value="1">单局</option><option value="3">BO3</option><option value="5">BO5</option>
+      <option value="7">BO7</option><option value="10">BO10</option><option value="20">BO20</option>
+      <option value="0">无限</option>
+    </select>
+  </div>
+  <div class="grp"><span>迷宫</span>
+    <select id="mazeSize">
+      <option value="6x4">紧凑 6×4</option>
+      <option value="8x6">标准 8×6</option>
+      <option value="5x8">竖屏 5×8</option>
+      <option value="10x7">大图 10×7</option>
+    </select>
+  </div>
+  <div class="grp"><span>时限</span>
+    <select id="timeLimit">
+      <option value="60">60s</option><option value="90">90s</option><option value="120">120s</option>
+      <option value="180">180s</option><option value="0">不限</option>
+    </select>
+  </div>
+  <div class="grp"><span>倍速</span>
+    <button data-speed="1">1x</button><button data-speed="2">2x</button><button data-speed="4">4x</button><button data-speed="8">8x</button>
+  </div>
+  <label class="chk"><input type="checkbox" id="symmetric">对称迷宫</label>
+  <span class="sep-v"></span>
+  <div class="grp">
+    <button id="debugBtn" title="查看思考耗时、错误堆栈与历史战绩">调试</button>
+    <button id="pureBtn" title="隐藏顶栏与底栏方便录屏 (快捷键 H)">纯净模式 (H)</button>
+  </div>
+</footer>
+
+<!-- 对战配置弹窗 -->
+<dialog id="configBackdrop" aria-labelledby="cfgTitle">
+  <div id="configModal">
+    <div class="mdl-head">
+      <h2 id="cfgTitle">对战配置</h2>
+      <button type="button" class="mdl-x" id="cfgCloseX" title="关闭" aria-label="关闭对战配置">×</button>
+    </div>
+    <div class="mdl-body">
+      <div class="cfg-sec">
+        <div class="cfg-label">对战人数（自由混战）</div>
+        <div class="pcount-bar">
+          <button type="button" data-pcount="2">2 人</button>
+          <button type="button" data-pcount="3">3 人</button>
+          <button type="button" data-pcount="4">4 人</button>
+          <button type="button" data-pcount="5">5 人</button>
+          <button type="button" data-pcount="6">6 人</button>
+        </div>
       </div>
-      <footer class="dialog-foot">
-        <p id="cfgStatus" role="status"></p>
-        <button id="cfgCancel" type="button">取消</button>
-        <button id="cfgApply" type="submit" value="ready">应用</button>
-        <button id="cfgApplyStart" class="primary" type="submit" value="start">应用并开打</button>
-      </footer>
-    </form>
-  </dialog>
+
+      <div class="cfg-sec">
+        <div class="cfg-label">玩家与 AI 脚本（点击色块切换颜色，可把同一脚本传给多个槽位独立运行）</div>
+        <div id="cfgPlayerList"></div>
+      </div>
+
+      <div class="cfg-sec">
+        <div class="cfg-label">基础规则</div>
+        <div class="cfg-rules">
+          <div class="grp"><span>局数</span>
+            <select id="cfgBestOf">
+              <option value="1">单局</option><option value="3">BO3</option><option value="5">BO5</option>
+              <option value="7">BO7</option><option value="10">BO10</option><option value="20">BO20</option>
+              <option value="0">无限</option>
+            </select>
+          </div>
+          <div class="grp"><span>迷宫</span>
+            <select id="cfgMazeSize">
+              <option value="6x4">紧凑 6×4</option>
+              <option value="8x6">标准 8×6</option>
+              <option value="5x8">竖屏 5×8</option>
+              <option value="10x7">大图 10×7</option>
+            </select>
+          </div>
+          <div class="grp"><span>每局时限</span>
+            <select id="cfgTimeLimit">
+              <option value="60">60s</option><option value="90">90s</option><option value="120">120s</option>
+              <option value="180">180s</option><option value="0">不限</option>
+            </select>
+          </div>
+          <label class="chk"><input type="checkbox" id="cfgSymmetric">对称迷宫</label>
+        </div>
+      </div>
+    </div>
+    <div class="mdl-foot">
+      <p id="cfgStatus" role="status"></p>
+      <button type="button" id="cfgCancel">取消</button>
+      <button type="button" id="cfgApply">确定并应用</button>
+      <button type="button" id="cfgApplyStart" class="btn-primary">保存并立即开打</button>
+    </div>
+  </div>
+</dialog>
+
+<script src="src/engine.js"></script>
+<script src="src/browser-bots.js"></script>
+<script src="src/view.js"></script>
+<script src="arena.js"></script>
 </body>
 </html>

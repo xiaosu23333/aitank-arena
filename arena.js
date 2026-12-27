@@ -2,7 +2,7 @@
 
 (() => {
   const { MAZE_PRESETS, createMatch, cleanName, DT } = ArenaEngine;
-  const { colors, colorOf } = ArenaView;
+  const { colors, colorOf, paletteOf } = ArenaView;
   const $ = id => document.getElementById(id);
   const storageKey = "aitank-arena.settings";
   const maxScriptBytes = 256 * 1024;
@@ -17,7 +17,7 @@
   ];
   const selectOr = (value, choices, backup) => choices.includes(value) ? value : backup;
   const sizeOf = text => new TextEncoder().encode(text).length;
-  const dialog = $("configDialog");
+  const dialog = $("configBackdrop");
   const view = ArenaView.create($("cv"), $("stage"));
   const scriptCache = new Map();
   const settings = readSettings();
@@ -53,10 +53,6 @@
     try {
       localStorage.setItem(storageKey, JSON.stringify({ ...settings, speed, slots }));
     } catch { /* 当前页面仍保留设置。 */ }
-  }
-
-  function appendOption(select, label, value) {
-    select.add(new Option(label, value));
   }
 
   function loadText(path) {
@@ -113,6 +109,7 @@
       stat.max = Math.max(stat.max, result.cost);
     }
     if (result.error) {
+      if (stat.lastError !== result.error) stat.dismissedError = "";
       stat.errors++;
       stat.lastError = result.error;
     }
@@ -163,184 +160,285 @@
   function refreshCards() {
     const board = $("scoreboard");
     board.replaceChildren();
-    board.style.setProperty("--columns", Math.min(3, session.game.tanks.length));
     session.cards = session.game.tanks.map(tank => {
-      const card = document.createElement("article");
-      card.className = "score-card";
-      card.style.setProperty("--player-color", colorOf(tank.colorId));
-      card.innerHTML = '<span class="player-dot" aria-hidden="true"></span><div><strong class="player-name"></strong><span class="player-status"></span></div><b class="player-score"></b>';
+      const card = document.createElement("div");
+      card.className = "p-card";
+      card.style.setProperty("--pcol", colorOf(tank.colorId));
+      card.innerHTML = '<div class="p-main"><span class="p-swatch"></span><span class="p-name"></span><span class="p-ammo"></span><b class="p-score"></b></div><div class="p-err" hidden><span class="pe-txt"></span><button class="pe-x" type="button" aria-label="关闭本条报错">×</button></div>';
+      const ammo = card.querySelector(".p-ammo");
+      const pips = Array.from({ length: session.game.field.constants.magazine }, () => {
+        const pip = document.createElement("span");
+        pip.className = "pip";
+        ammo.append(pip);
+        return pip;
+      });
+      const error = card.querySelector(".p-err");
+      card.querySelector(".pe-x").onclick = () => {
+        session.stats[tank.index].dismissedError = session.stats[tank.index].lastError;
+        error.hidden = true;
+      };
       board.append(card);
-      return card;
+      return { card, name: card.querySelector(".p-name"), score: card.querySelector(".p-score"), pips, error, errorText: card.querySelector(".pe-txt") };
     });
+  }
+
+  function setText(element, value) {
+    const text = String(value);
+    if (element.textContent !== text) element.textContent = text;
+  }
+
+  function updateOverlay(current) {
+    const { game } = current;
+    const overlay = $("stageOverlay");
+    const key = loading ? "" : game.phase === "match" ? "match"
+      : game.phase === "ready" ? "ready" : current.paused ? "pause" : "";
+    overlay.hidden = !key;
+    if (current.overlayKey === key) return;
+    current.overlayKey = key;
+    if (!key) return;
+    overlay.replaceChildren();
+
+    function button(label, action, primary = false) {
+      const element = document.createElement("button");
+      element.type = "button";
+      element.textContent = label;
+      if (primary) element.className = "btn-primary";
+      element.onclick = action;
+      return element;
+    }
+
+    if (key === "ready") {
+      const bar = document.createElement("div");
+      bar.className = "ov-ready-bar";
+      const label = document.createElement("span");
+      label.className = "ov-ready-txt";
+      label.textContent = "准备就绪";
+      bar.append(label, button("配置", openConfig), button("开始对战", mainAction, true));
+      overlay.append(bar);
+      return;
+    }
+
+    const card = document.createElement("div");
+    card.className = "ov-card";
+    const title = document.createElement("div");
+    title.className = "ov-title";
+    card.append(title);
+    const actions = document.createElement("div");
+    actions.className = "ov-btns";
+    if (key === "pause") {
+      title.textContent = "已暂停";
+      actions.append(button("继续对战", mainAction, true));
+    } else {
+      const ordered = game.rankings();
+      title.textContent = ordered[0].score === ordered[1].score ? "系列赛结束 · 并列第一" : game.nameOf(ordered[0]) + " 获胜";
+      const subtitle = document.createElement("div");
+      subtitle.className = "ov-sub";
+      subtitle.textContent = "共 " + game.round + " 局 · 平局 " + game.draws;
+      const rankings = document.createElement("div");
+      rankings.className = "rank-list";
+      ordered.forEach((tank, index) => {
+        const row = document.createElement("div");
+        row.className = "rank-row";
+        row.innerHTML = '<span class="rk-no"></span><span class="rk-dot"></span><span class="rk-name"></span><b class="rk-sc"></b>';
+        row.querySelector(".rk-no").textContent = index + 1;
+        row.querySelector(".rk-dot").style.backgroundColor = colorOf(tank.colorId);
+        row.querySelector(".rk-name").textContent = game.nameOf(tank);
+        row.querySelector(".rk-sc").textContent = tank.score;
+        rankings.append(row);
+      });
+      card.append(subtitle, rankings);
+      actions.append(button("配置", openConfig), button("再来一场", mainAction, true));
+    }
+    card.append(actions);
+    overlay.append(card);
   }
 
   function updateHUD() {
     const { game, config, stats, cards } = session;
     const phase = game.phase;
-    const playing = phase === "playing" || phase === "closing" || phase === "over";
+    const running = phase === "playing" || phase === "closing" || phase === "over";
     const locked = loading || validating;
     const seconds = Math.floor(game.time);
-    $("roundClock").textContent = String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
-    const stateLabel = { ready: "待开赛", playing: "对战中", closing: "残局缓冲", over: "局间休息", match: "比赛结束" }[phase];
-    const roundLabel = "第 " + game.round + " 局" + (config.bestOf ? " / " + config.bestOf : "");
-    const status = locked ? "加载选手中" : session.paused && playing ? "已暂停" : stateLabel + " · " + roundLabel;
-    if ($("roundMeta").textContent !== status) $("roundMeta").textContent = status;
-    $("matchRules").textContent = config.playerCount + " 人 · " + MAZE_PRESETS[config.mazeSize].label +
-      (config.symmetric ? "（对称）" : "") + (config.timeLimit ? " · " + config.timeLimit + " 秒 / 局" : " · 不限时");
-    $("mainActionBtn").textContent = phase === "ready" ? "开始对战"
-      : phase === "match" ? "再来一场" : session.paused ? "继续" : "暂停";
-    $("skipBtn").textContent = phase === "ready" ? "换地图" : phase === "over" ? "下一局" : "跳过本局";
+    const clock = String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
+    const round = "第 " + game.round + (config.bestOf ? " / " + config.bestOf : "") + " 局";
+    setText($("roundMeta"), locked ? "加载选手中…" : round + " · " + clock);
+    const notice = $("notice");
+    const status = locked ? "" : session.paused && running ? "已暂停"
+      : phase === "ready" ? "待开赛" : phase === "closing" ? "残局缓冲" : game.notice;
+    notice.hidden = !status;
+    if (status) setText(notice, status);
+    setText($("mainActionBtn"), phase === "ready" ? "开始对战" : phase === "match" ? "再来一场" : session.paused ? "继续" : "暂停");
+    setText($("skipBtn"), phase === "ready" ? "换地图" : phase === "over" ? "下一局" : "跳过");
     $("skipBtn").disabled = locked || phase === "match";
     for (const id of ["configBtn", "mainActionBtn", "restartBtn"]) $(id).disabled = locked;
 
-    cards.forEach((card, index) => {
+    cards.forEach((item, index) => {
       const tank = game.tanks[index];
       const stat = stats[index];
-      card.classList.toggle("eliminated", !tank.alive);
-      card.querySelector(".player-name").textContent = game.nameOf(tank);
-      card.querySelector(".player-score").textContent = tank.score;
-      const line = card.querySelector(".player-status");
-      line.classList.toggle("error", stat.errors > 0);
-      line.textContent = session.clients[index].closed ? "脚本已停用" : stat.errors ? "脚本报错 ×" + stat.errors
-        : !tank.alive ? "已淘汰" : phase === "ready" ? "已就绪" : "余弹 " + (game.field.constants.magazine - tank.live);
-      line.title = stat.lastError;
+      const name = game.nameOf(tank);
+      item.card.classList.toggle("dead", !tank.alive);
+      setText(item.name, name);
+      item.name.title = name;
+      setText(item.score, tank.score);
+      const ammo = game.field.constants.magazine - tank.live;
+      item.pips.forEach((pip, index) => pip.classList.toggle("on", index < ammo));
+      item.error.hidden = !stat.lastError || stat.lastError === stat.dismissedError;
+      if (stat.lastError) {
+        const message = (session.clients[index].closed ? "脚本已停用 · " : "") + stat.lastError;
+        setText(item.errorText, message);
+        item.errorText.title = message;
+      }
     });
 
-    let title = "", detail = "";
-    if (phase === "match") {
-      const ordered = game.rankings();
-      title = ordered[0].score === ordered[1].score ? "并列第一" : game.nameOf(ordered[0]) + " 获胜";
-      detail = ordered.map(tank => game.nameOf(tank) + " " + tank.score).join(" · ");
-    } else if (session.paused && playing) {
-      title = "已暂停";
-    } else if (phase === "over") {
-      title = game.notice;
+    if (document.body.classList.contains("pure-mode")) {
+      const key = game.tanks.map(tank => [game.nameOf(tank), tank.colorId, tank.score]).join("|");
+      const score = $("pureScore");
+      if (score.dataset.key !== key) {
+        score.dataset.key = key;
+        score.replaceChildren(...game.tanks.map(tank => {
+          const item = document.createElement("span");
+          item.className = "ps-item";
+          const dot = document.createElement("i");
+          dot.className = "ps-dot";
+          dot.style.backgroundColor = colorOf(tank.colorId);
+          item.append(dot, game.nameOf(tank) + " " + tank.score);
+          return item;
+        }));
+      }
     }
-    const overlay = $("stageOverlay");
-    overlay.hidden = !title;
-    if (title && overlay.dataset.title !== title + "|" + detail) {
-      overlay.dataset.title = title + "|" + detail;
-      const heading = document.createElement("strong");
-      heading.textContent = title;
-      const summary = document.createElement("p");
-      summary.textContent = detail;
-      overlay.replaceChildren(heading);
-      if (detail) overlay.append(summary);
-    }
+    updateOverlay(session);
 
     if (!$("debugDrawer").hidden) {
-      const players = stats.map((stat, index) => {
-        const line = document.createElement("p");
+      $("dbgPlayers").replaceChildren(...stats.map((stat, index) => {
+        const column = document.createElement("div");
+        column.className = "dbg-col";
+        const label = document.createElement("b");
+        label.textContent = game.nameOf(game.tanks[index]);
+        const result = document.createElement("span");
         const average = stat.calls ? stat.sum / stat.calls : 0;
-        line.textContent = game.nameOf(game.tanks[index]) + " · 平均 " + average.toFixed(2) + " ms · 峰值 " + stat.max.toFixed(2) + " ms";
+        result.textContent = "平均 " + average.toFixed(2) + " ms · 峰值 " + stat.max.toFixed(2) + " ms · 报错 " + stat.errors;
+        column.append(label, result);
         if (stat.lastError) {
-          const error = document.createElement("span");
-          error.className = "error";
+          const error = document.createElement("pre");
+          error.className = "dbg-err";
           error.textContent = stat.lastError;
-          line.append(document.createElement("br"), error);
+          column.append(error);
         }
-        return line;
-      });
-      $("dbgPlayers").replaceChildren(...players);
-      if ($("history").dataset.key !== String(game.round) + "|" + phase || historySession !== session) {
-        $("history").dataset.key = String(game.round) + "|" + phase;
+        return column;
+      }));
+      const history = $("history");
+      const historyKey = game.history.map(item => item.round).join(",");
+      if (history.dataset.key !== historyKey || historySession !== session) {
+        history.dataset.key = historyKey;
         historySession = session;
-        const entries = game.history.map(round => {
+        history.replaceChildren(...game.history.map(entry => {
           const item = document.createElement("li");
-          item.textContent = "第 " + round.round + " 局 · " + round.reason + " · " + round.time.toFixed(1) + " 秒";
+          const time = document.createElement("small");
+          time.textContent = " · " + entry.time.toFixed(1) + " 秒";
+          item.append("第 " + entry.round + " 局 · " + entry.reason, time);
           return item;
-        });
-        if (!entries.length) {
-          const item = document.createElement("li");
-          item.textContent = "本场尚无已结束的对局";
-          entries.push(item);
-        }
-        $("history").replaceChildren(...entries);
+        }));
       }
     }
   }
 
   function fillConfig() {
-    $("cfgCount").value = draft.playerCount;
     $("cfgBestOf").value = draft.bestOf;
     $("cfgMazeSize").value = draft.mazeSize;
     $("cfgTimeLimit").value = draft.timeLimit;
     $("cfgSymmetric").checked = draft.symmetric;
+    document.querySelectorAll("[data-pcount]").forEach(button => {
+      button.classList.toggle("on", Number(button.dataset.pcount) === draft.playerCount);
+    });
   }
 
   function renderSlots() {
     const list = $("cfgPlayerList");
     list.replaceChildren();
     draft.slots.slice(0, draft.playerCount).forEach((slot, index) => {
-      const row = document.createElement("details");
-      row.className = "slot";
-      row.open = index < 2 || Boolean(slot.error);
-      row.innerHTML = '<summary></summary><div class="slot-grid"><label>名称<input type="text" maxlength="16" placeholder="使用脚本名称"></label><label>颜色<select class="slot-color"></select></label><label>脚本来源<select class="slot-preset"></select></label></div><div class="editor"><label class="editor-label">JavaScript 代码<textarea spellcheck="false" placeholder="registerBot({ decide(state, api, memory) { return {}; } });"></textarea></label><div class="editor-actions"><button type="button">导入 .js 文件</button><input type="file" accept=".js,.mjs,.txt,text/javascript,text/plain" hidden><span></span></div></div><p class="slot-error" role="alert" hidden></p>';
-      const title = row.querySelector("summary");
-      const name = row.querySelector('input[type="text"]');
-      const color = row.querySelector(".slot-color");
-      const preset = row.querySelector(".slot-preset");
-      const editor = row.querySelector(".editor");
-      const code = row.querySelector("textarea");
-      const fileInput = editor.querySelector('input[type="file"]');
-      const fileLabel = editor.querySelector("span");
-      const issue = row.querySelector(".slot-error");
+      const row = document.createElement("div");
+      row.className = "cfg-row";
+      row.innerHTML = '<div class="cfg-row-main"><span class="cfg-idx"></span><button type="button" class="cfg-color"></button><input type="text" class="cfg-name" maxlength="16"><div class="cfg-script"><button type="button" class="cfg-upload">上传脚本 (.js)</button><span class="cfg-fname"></span><button type="button" class="cfg-reset">恢复默认</button><input type="file" accept=".js,.txt,.mjs,text/javascript" hidden></div></div><div class="cfg-err" role="alert" hidden></div>';
+      const name = row.querySelector(".cfg-name");
+      const color = row.querySelector(".cfg-color");
+      const upload = row.querySelector(".cfg-upload");
+      const file = row.querySelector('input[type="file"]');
+      const reset = row.querySelector(".cfg-reset");
+      const label = row.querySelector(".cfg-fname");
+      const issue = row.querySelector(".cfg-err");
+      row.querySelector(".cfg-idx").textContent = (index + 1) + "号";
+      name.setAttribute("aria-label", "玩家 " + (index + 1) + " 名称");
+      name.placeholder = "玩家" + (index + 1) + "（留空用脚本名）";
+      name.value = slot.customName;
 
       function refresh() {
-        const selected = presets.find(item => item.id === slot.preset);
-        const source = slot.edit ? "自定义脚本" : selected.name;
-        title.textContent = "选手 " + (index + 1) + " · " + (slot.customName || source);
-        title.style.color = colorOf(slot.colorId);
-        editor.hidden = !slot.edit;
-        fileLabel.textContent = slot.fileName || "支持粘贴代码，或从文件导入。";
+        const palette = paletteOf(slot.colorId);
+        const preset = presets.find(item => item.id === slot.preset);
+        const sourceName = slot.fileName || (slot.source ? "粘贴的脚本" : "默认内置 (" + (preset.path?.split("/").at(-1) ?? preset.name) + ")");
+        color.style.backgroundColor = palette.ui;
+        color.title = "当前：" + palette.name + "（点击切换颜色）";
+        color.setAttribute("aria-label", color.title);
+        label.textContent = sourceName;
+        label.title = sourceName;
+        label.classList.toggle("custom", Boolean(slot.source));
+        reset.disabled = !slot.source && slot.preset === presets[index].id;
         issue.hidden = !slot.error;
         issue.textContent = slot.error || "";
       }
 
-      name.value = slot.customName;
-      colors.forEach(item => appendOption(color, item.name, item.id));
-      color.value = slot.colorId;
-      presets.forEach(item => appendOption(preset, item.name, item.id));
-      appendOption(preset, "粘贴 / 导入 JavaScript", "custom");
-      preset.value = slot.edit ? "custom" : slot.preset;
-      code.value = slot.source;
-      name.oninput = () => { slot.customName = name.value; refresh(); };
-      color.onchange = () => { slot.colorId = color.value; refresh(); };
-      preset.onchange = () => {
-        slot.edit = preset.value === "custom";
-        if (!slot.edit) slot.preset = preset.value;
-        slot.error = "";
-        refresh();
-        if (slot.edit) code.focus();
-      };
-      let fileVersion = 0;
-      code.oninput = () => {
-        fileVersion++;
-        slot.source = code.value;
-        slot.fileName = "";
-        slot.error = "";
-        refresh();
-      };
-      editor.querySelector("button").onclick = () => { fileInput.value = ""; fileInput.click(); };
-      fileInput.onchange = async () => {
-        const file = fileInput.files[0];
-        if (!file) return;
-        const version = ++fileVersion;
-        if (file.size > maxScriptBytes) {
-          slot.error = "文件超过 256 KiB";
+      function setSource(source, fileName) {
+        if (!source.trim()) {
+          slot.error = "脚本为空";
+        } else if (sizeOf(source) > maxScriptBytes) {
+          slot.error = "脚本超过 256 KiB";
         } else {
-          try {
-            const source = await file.text();
-            if (version !== fileVersion) return;
-            slot.source = source;
-            slot.fileName = file.name;
-            slot.error = "";
-            code.value = source;
-          } catch {
-            if (version !== fileVersion) return;
-            slot.error = "读取文件失败";
-          }
+          slot.source = source;
+          slot.fileName = fileName;
+          slot.error = "";
         }
+        refresh();
+      }
+
+      name.oninput = () => { slot.customName = name.value; };
+      color.onclick = () => {
+        const position = colors.findIndex(item => item.id === slot.colorId);
+        slot.colorId = colors[(position + 1) % colors.length].id;
+        refresh();
+      };
+      upload.title = "选择 .js 文件，或在本按钮上粘贴 JavaScript 代码";
+      upload.onclick = () => { file.value = ""; file.click(); };
+      upload.onpaste = event => {
+        event.preventDefault();
+        slot.reading = false;
+        slot.fileToken = (slot.fileToken || 0) + 1;
+        setSource(event.clipboardData.getData("text/plain"), "");
+      };
+      file.onchange = async () => {
+        const input = file.files[0];
+        if (!input) return;
+        const token = slot.fileToken = (slot.fileToken || 0) + 1;
+        if (input.size > maxScriptBytes) {
+          slot.reading = false;
+          slot.error = "文件超过 256 KiB";
+          refresh();
+          return;
+        }
+        slot.reading = true;
+        try {
+          const source = await input.text();
+          if (token === slot.fileToken) setSource(source, input.name);
+        } catch {
+          if (token === slot.fileToken) {
+            slot.error = "读取文件失败";
+            refresh();
+          }
+        } finally {
+          if (token === slot.fileToken) slot.reading = false;
+        }
+      };
+      reset.onclick = () => {
+        slot.fileToken = (slot.fileToken || 0) + 1;
+        Object.assign(slot, { preset: presets[index].id, source: "", fileName: "", error: "", reading: false });
         refresh();
       };
       refresh();
@@ -350,7 +448,7 @@
 
   function openConfig() {
     if (loading || dialog.open) return;
-    draft = { ...settings, slots: settings.slots.map(slot => ({ ...slot, edit: Boolean(slot.source), error: "" })) };
+    draft = { ...settings, slots: settings.slots.map(slot => ({ ...slot, error: "" })) };
     $("cfgStatus").textContent = "";
     fillConfig();
     renderSlots();
@@ -360,26 +458,25 @@
 
   function setValidating(value) {
     validating = value;
-    for (const id of ["cfgRules", "cfgSlots", "cfgCancel", "cfgClose", "cfgApply", "cfgApplyStart"]) $(id).disabled = value;
+    dialog.querySelector(".mdl-body").inert = value;
+    for (const id of ["cfgCancel", "cfgCloseX", "cfgApply", "cfgApplyStart"]) $(id).disabled = value;
   }
 
   async function applyConfig(start) {
-    if (validating) return;
-    draft.slots.slice(0, draft.playerCount).forEach(slot => {
-      if (!slot.edit) slot.error = "";
-      else if (!slot.source.trim()) slot.error = "请粘贴 JavaScript 代码或导入文件";
-      else if (sizeOf(slot.source) > maxScriptBytes) slot.error = "脚本超过 256 KiB";
-      else slot.error = "";
-    });
-    if (draft.slots.slice(0, draft.playerCount).some(slot => slot.error)) {
+    if (validating || !draft) return;
+    const active = draft.slots.slice(0, draft.playerCount);
+    if (active.some(slot => slot.reading)) {
+      $("cfgStatus").textContent = "正在读取脚本…";
+      return;
+    }
+    if (active.some(slot => slot.error)) {
       $("cfgStatus").textContent = "请检查标记的选手脚本";
-      renderSlots();
       return;
     }
     const config = {
       ...draft,
-      slots: draft.slots.map(({ colorId, customName, preset, source, fileName, edit }) => ({
-        colorId, customName: cleanName(customName), preset, source: edit ? source : "", fileName: edit ? fileName : ""
+      slots: draft.slots.map(({ colorId, customName, preset, source, fileName }) => ({
+        colorId, customName: cleanName(customName), preset, source, fileName
       }))
     };
     setValidating(true);
@@ -387,7 +484,7 @@
     try {
       const next = await buildSession(config);
       if (next.errors) {
-        next.errors.forEach((error, index) => { draft.slots[index].error = error; });
+        next.errors.forEach((error, index) => { draft.slots[index].error = error || ""; });
         $("cfgStatus").textContent = "请检查标记的选手脚本";
         renderSlots();
         return;
@@ -395,13 +492,17 @@
       setSession(next);
       Object.assign(settings, config);
       saveSettings();
+      syncRules();
       if (start) next.game.start();
       dialog.close();
+    } catch (error) {
+      $("cfgStatus").textContent = error.message;
     } finally {
       setValidating(false);
       updateHUD();
     }
   }
+
 
   async function reboot(start) {
     if (loading || validating || dialog.open) return;
@@ -436,62 +537,108 @@
     updateHUD();
   }
 
-  function skip() {
-    if (loading || !session) return;
+  function resetTiming() {
     session.revision++;
     session.actions = null;
     session.debt = 0;
     session.intermission = 0;
+  }
+
+  function skip() {
+    if (loading || !session) return;
+    resetTiming();
     session.game.skip();
     updateHUD();
   }
 
+  function setSpeed(value) {
+    speed = Number(value);
+    document.querySelectorAll("[data-speed]").forEach(button => {
+      button.classList.toggle("on", Number(button.dataset.speed) === speed);
+    });
+    saveSettings();
+  }
+
   function setPure(active) {
     document.body.classList.toggle("pure-mode", active);
-    $("pureBtn").setAttribute("aria-pressed", active);
-    $("pureExit").hidden = !active;
-    $(active ? "pureExit" : "pureBtn").focus();
+    $("pureBtn").classList.toggle("on", active);
+    if (active) {
+      $("debugDrawer").hidden = true;
+      $("debugBtn").classList.remove("on");
+    }
+    if (session) updateHUD();
+  }
+
+  function syncRules() {
+    $("bestOf").value = settings.bestOf;
+    $("mazeSize").value = settings.mazeSize;
+    $("timeLimit").value = settings.timeLimit;
+    $("symmetric").checked = settings.symmetric;
+  }
+
+  function setRule(key, value) {
+    if (!session || loading) return;
+    settings[key] = value;
+    session.config[key] = value;
+    if (key === "mazeSize" || key === "symmetric" && session.game.phase === "ready") {
+      resetTiming();
+      session.game.remakeRound();
+    }
+    saveSettings();
+    updateHUD();
   }
 
   function bindControls() {
-    for (const [key, preset] of Object.entries(MAZE_PRESETS)) appendOption($("cfgMazeSize"), preset.label, key);
-    const controls = { cfgCount: "playerCount", cfgBestOf: "bestOf", cfgMazeSize: "mazeSize", cfgTimeLimit: "timeLimit", cfgSymmetric: "symmetric" };
-    for (const [id, key] of Object.entries(controls)) {
-      $(id).onchange = ({ target }) => {
-        draft[key] = target.type === "checkbox" ? target.checked : key === "mazeSize" ? target.value : Number(target.value);
-        if (key === "playerCount") renderSlots();
+    syncRules();
+    document.querySelectorAll("[data-pcount]").forEach(button => {
+      button.onclick = () => {
+        draft.playerCount = Number(button.dataset.pcount);
+        fillConfig();
+        renderSlots();
       };
+    });
+    const rules = { BestOf: "bestOf", MazeSize: "mazeSize", TimeLimit: "timeLimit", Symmetric: "symmetric" };
+    for (const [suffix, rule] of Object.entries(rules)) {
+      const readValue = input => input.type === "checkbox" ? input.checked : rule === "mazeSize" ? input.value : Number(input.value);
+      $(rule).onchange = ({ target }) => { setRule(rule, readValue(target)); };
+      $("cfg" + suffix).onchange = ({ target }) => { draft[rule] = readValue(target); };
     }
+    document.querySelectorAll("[data-speed]").forEach(button => {
+      button.classList.toggle("on", Number(button.dataset.speed) === speed);
+      button.onclick = () => setSpeed(button.dataset.speed);
+    });
+
     $("configBtn").onclick = openConfig;
-    $("cfgClose").onclick = $("cfgCancel").onclick = () => dialog.close();
+    $("cfgCloseX").onclick = $("cfgCancel").onclick = () => dialog.close();
+    $("cfgApply").onclick = () => applyConfig(false);
+    $("cfgApplyStart").onclick = () => applyConfig(true);
     dialog.addEventListener("cancel", event => { if (validating) event.preventDefault(); });
-    $("configForm").onsubmit = event => {
-      event.preventDefault();
-      applyConfig(event.submitter?.value === "start").catch(error => { $("cfgStatus").textContent = error.message; });
-    };
+    dialog.addEventListener("click", event => { if (event.target === dialog && !validating) dialog.close(); });
     $("mainActionBtn").onclick = mainAction;
     $("skipBtn").onclick = skip;
     $("restartBtn").onclick = () => reboot(session.game.phase !== "ready");
-    $("speed").value = speed;
-    $("speed").onchange = event => { speed = Number(event.target.value); saveSettings(); };
     $("pureBtn").onclick = () => setPure(true);
     $("pureExit").onclick = () => setPure(false);
     $("debugBtn").onclick = () => {
       $("debugDrawer").hidden = !$("debugDrawer").hidden;
-      $("debugBtn").setAttribute("aria-expanded", !$("debugDrawer").hidden);
+      $("debugBtn").classList.toggle("on", !$("debugDrawer").hidden);
       if (session) updateHUD();
     };
     window.addEventListener("keydown", event => {
       if (event.repeat || event.ctrlKey || event.altKey || event.metaKey || dialog.open || !session) return;
       if (event.target.matches("input,select,textarea,[contenteditable]")) return;
-      if (event.code === "Space" && !event.target.closest("button,a,summary")) {
+      const key = event.key.toLowerCase();
+      const pure = document.body.classList.contains("pure-mode");
+      if (event.code === "Space" && !event.target.closest("button,a")) {
         event.preventDefault();
         mainAction();
-      } else if (event.key.toLowerCase() === "r") reboot(session.game.phase !== "ready");
-      else if (event.key.toLowerCase() === "h") setPure($("pureExit").hidden);
-      else if (event.key === "Escape" && !$("pureExit").hidden) setPure(false);
+      } else if (key === "r") reboot(session.game.phase !== "ready");
+      else if (key === "h") setPure(!pure);
+      else if (key === "escape" && pure) setPure(false);
+      else if (["1", "2", "4", "8"].includes(key)) setSpeed(key);
     });
   }
+
 
   let last = performance.now(), hudAt = 0, historySession;
 
@@ -516,7 +663,12 @@
         } else if (game.phase === "playing" || game.phase === "closing") {
           session.debt = Math.min(.3, session.debt + real * speed);
           if (!session.busy && session.debt >= DT) {
-            runFrames(session).catch(error => { session.paused = true; showError(error.message); });
+            const current = session;
+            runFrames(current).catch(error => {
+              if (current !== session) return;
+              current.paused = true;
+              showError(error.message);
+            });
           }
         }
       }
